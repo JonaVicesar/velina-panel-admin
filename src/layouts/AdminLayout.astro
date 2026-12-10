@@ -1,0 +1,52 @@
+---
+import "@fontsource/playfair-display/400.css";
+import "@fontsource/playfair-display/600.css";
+import "@fontsource/dm-sans/400.css";
+import "@fontsource/dm-sans/500.css";
+import "@fontsource/dm-sans/600.css";
+import "../styles/admin.css";
+
+interface Props {
+  title?: string;
+  userEmail?: string;
+  showHeader?: boolean;
+}
+
+const {
+  title = "Velina · Admin",
+  userEmail = "",
+  showHeader = true,
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="theme-color" content="#2c2320" />
+    <meta name="color-scheme" content="light" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+  </head>
+  <body>
+    {
+      showHeader && (
+        <header class="app-header">
+          <a href="/" class="app-logo">
+            Velina <span>Admin</span>
+          </a>
+          <div class="header-right">
+            {userEmail && <span class="header-email">{userEmail}</span>}
+            <form method="post" action="/api/logout" class="inline-form">
+              <button type="submit" class="btn-logout">Salir</button>
+            </form>
+          </div>
+        </header>
+      )
+    }
+    <slot />
+  </body>
+</html>

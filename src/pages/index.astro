@@ -1,0 +1,840 @@
+---
+import AdminLayout from "../layouts/AdminLayout.astro";
+import { requireAdminPage } from "../lib/auth";
+import { getFlash } from "../lib/flash";
+import {
+  firstImage,
+  formatPrice,
+  normalizeImageUrls,
+  safeHttpUrl,
+} from "../lib/urls";
+import type { Categoria, CategoriaRef, Idea, Producto, Resena } from "../lib/types";
+
+const session = await requireAdminPage(Astro);
+if (session instanceof Response) return session;
+
+const { supabase, user } = session;
+const search = Astro.url.searchParams;
+const flash = getFlash(search);
+
+const allowedTabs = new Set(["productos", "categorias", "resenas", "ideas"]);
+const requestedTab = search.get("tab") ?? "productos";
+const activeTab = allowedTabs.has(requestedTab) ? requestedTab : "productos";
+
+const [categoriasRes, productosRes, resenasRes, ideasRes] = await Promise.all([
+  supabase.from("categorias").select("*").order("nombre", { ascending: true }),
+  supabase
+    .from("productos")
+    .select("*,categorias(nombre,emoji)")
+    .order("created_at", { ascending: false }),
+  supabase.from("resenas").select("*").order("created_at", { ascending: false }),
+  supabase.from("ideas").select("*").order("created_at", { ascending: false }),
+]);
+
+const queryError =
+  categoriasRes.error ??
+  productosRes.error ??
+  resenasRes.error ??
+  ideasRes.error ??
+  null;
+
+if (queryError) {
+  console.error("[velina-admin] Error cargando el panel:", queryError.message);
+}
+
+const categorias = (categoriasRes.data ?? []) as Categoria[];
+const productos = (productosRes.data ?? []) as unknown as Producto[];
+const resenas = (resenasRes.data ?? []) as Resena[];
+const ideas = (ideasRes.data ?? []) as Idea[];
+const pendientes = ideas.filter((idea) => !idea.aprobada).length;
+
+function categoriaDe(producto: Producto): CategoriaRef | null {
+  const value = producto.categorias;
+  if (Array.isArray(value)) return value[0] ?? null;
+  return value ?? null;
+}
+
+function fecha(value: string | null | undefined): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("es-PY", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+---
+
+<AdminLayout
+  title="Panel · Velina Admin"
+  userEmail={user.email ?? ""}
+>
+  <div class="container">
+    {flash && <p class={`flash ${flash.kind}`} role="status">{flash.message}</p>}
+    {
+      queryError && (
+        <p class="flash err" role="alert">
+          Algunas tablas no se pudieron cargar. Revisá que el SQL de seguridad
+          esté aplicado y que las variables de Supabase sean correctas.
+        </p>
+      )
+    }
+
+    <div class="tabs" role="tablist" aria-label="Secciones del panel">
+      <button
+        type="button"
+        class:list={["tab", { active: activeTab === "productos" }]}
+        data-tab="productos"
+        role="tab"
+        aria-selected={activeTab === "productos"}
+        aria-controls="panel-productos"
+      >
+        Productos
+      </button>
+      <button
+        type="button"
+        class:list={["tab", { active: activeTab === "categorias" }]}
+        data-tab="categorias"
+        role="tab"
+        aria-selected={activeTab === "categorias"}
+        aria-controls="panel-categorias"
+      >
+        Categorías
+      </button>
+      <button
+        type="button"
+        class:list={["tab", { active: activeTab === "resenas" }]}
+        data-tab="resenas"
+        role="tab"
+        aria-selected={activeTab === "resenas"}
+        aria-controls="panel-resenas"
+      >
+        Reseñas
+      </button>
+      <button
+        type="button"
+        class:list={["tab", { active: activeTab === "ideas" }]}
+        data-tab="ideas"
+        role="tab"
+        aria-selected={activeTab === "ideas"}
+        aria-controls="panel-ideas"
+      >
+        Ideas {pendientes > 0 && <span class="count-badge">{pendientes}</span>}
+      </button>
+    </div>
+
+    <!-- PRODUCTOS -->
+    <section
+      class="tab-panel"
+      id="panel-productos"
+      data-panel="productos"
+      role="tabpanel"
+      aria-labelledby="tab-productos"
+      hidden={activeTab !== "productos"}
+    >
+      <div class="form-card">
+        <h2>Agregar producto</h2>
+        <form
+          id="product-form"
+          method="post"
+          action="/api/products"
+          enctype="multipart/form-data"
+        >
+          <input type="hidden" name="action" value="create" />
+          <input type="hidden" name="image_urls" id="product-image-urls" value="" />
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="p-nombre">Nombre del producto</label>
+              <input
+                type="text"
+                id="p-nombre"
+                name="nombre"
+                placeholder="Ej: Bolso de tela reciclada"
+                maxlength="100"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="p-categoria">Categoría</label>
+              <select id="p-categoria" name="categoria_id">
+                <option value="">Sin categoría</option>
+                {categorias.map((categoria) => (
+                  <option value={categoria.id}>
+                    {categoria.emoji ? `${categoria.emoji} ` : ""}
+                    {categoria.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="p-precio">Precio (opcional)</label>
+              <input
+                type="number"
+                id="p-precio"
+                name="precio"
+                min="0"
+                step="0.01"
+                placeholder="Ej: 150000"
+              />
+            </div>
+
+            <div class="field">
+              <label for="p-desc">Descripción (opcional)</label>
+              <input
+                type="text"
+                id="p-desc"
+                name="descripcion"
+                placeholder="Ej: Hecho con jeans vintage"
+                maxlength="500"
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="p-fotos">Fotos del producto</label>
+            <div class="upload-previews" id="product-previews"></div>
+            <label class="upload-zone" id="product-upload-zone" for="p-fotos">
+              <input
+                type="file"
+                id="p-fotos"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                multiple
+              />
+              <span class="upload-icon" aria-hidden="true">📸</span>
+              <p>➕ Agregar imágenes</p>
+              <p class="upload-hint">JPG, PNG, WebP o AVIF hasta 4 MB</p>
+            </label>
+            <p class="upload-status" id="upload-status" role="status" aria-live="polite"></p>
+            <p class="form-note">
+              Cada foto se sube por separado y se optimiza a WebP. Podés quitar
+              una foto antes de publicar.
+            </p>
+          </div>
+
+          <div class="field">
+            <label class="checkbox-label" for="p-disponible">
+              <input
+                type="checkbox"
+                id="p-disponible"
+                name="disponible"
+                value="true"
+                checked
+              />
+              Mostrar en el catálogo
+            </label>
+            <input type="hidden" name="disponible" value="false" />
+          </div>
+
+          <div class="form-actions">
+            <button class="btn-submit" id="product-submit" type="submit">
+              Publicar
+            </button>
+            <span class="form-msg" id="product-msg" role="status"></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="list-header">
+        <h2>Productos</h2>
+        <span class="count-badge">{productos.length}</span>
+      </div>
+
+      {
+        productos.length === 0 ? (
+          <div class="empty-state">
+            <p>🧵</p>
+            <span>Todavía no hay productos.</span>
+          </div>
+        ) : (
+          <div class="product-list">
+            {productos.map((producto) => {
+              const urls = normalizeImageUrls(producto.foto_url);
+              const image = firstImage(producto.foto_url);
+              const categoria = categoriaDe(producto);
+              return (
+                <div class="product-item">
+                  <div class="product-image-wrap">
+                    {image ? (
+                      <img
+                        class="product-thumb"
+                        src={image}
+                        alt={`Foto de ${producto.nombre}`}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div class="product-thumb-placeholder" aria-hidden="true">🧵</div>
+                    )}
+                    {urls.length > 1 && (
+                      <span class="image-count">+{urls.length - 1}</span>
+                    )}
+                  </div>
+
+                  <div class="product-info">
+                    <strong>{producto.nombre}</strong>
+                    {producto.descripcion && <span>{producto.descripcion}</span>}
+                    <span class="product-price">{formatPrice(producto.precio)}</span>
+                    {categoria && (
+                      <span class="category-tag">
+                        {categoria.emoji ? `${categoria.emoji} ` : ""}
+                        {categoria.nombre}
+                      </span>
+                    )}
+                  </div>
+
+                  <form method="post" action="/api/products" class="inline-form">
+                    <input type="hidden" name="action" value="toggle" />
+                    <input type="hidden" name="id" value={producto.id} />
+                    <button
+                      type="submit"
+                      class:list={[
+                        "disponible-toggle",
+                        producto.disponible ? "on" : "off",
+                      ]}
+                      aria-label={
+                        producto.disponible
+                          ? `Ocultar ${producto.nombre} del catálogo`
+                          : `Mostrar ${producto.nombre} en el catálogo`
+                      }
+                    >
+                      {producto.disponible ? "✓ Disponible" : "✗ No disponible"}
+                    </button>
+                  </form>
+
+                  <form
+                    method="post"
+                    action="/api/products"
+                    class="inline-form"
+                    data-confirm="¿Eliminar este producto? También se borrarán sus fotos."
+                  >
+                    <input type="hidden" name="action" value="delete" />
+                    <input type="hidden" name="id" value={producto.id} />
+                    <button
+                      type="submit"
+                      class="btn-delete"
+                      aria-label={`Eliminar ${producto.nombre}`}
+                    >
+                      🗑
+                    </button>
+                  </form>
+                </div>
+              );
+            })}
+          </div>
+        )
+      }
+    </section>
+
+    <!-- CATEGORÍAS -->
+    <section
+      class="tab-panel"
+      id="panel-categorias"
+      data-panel="categorias"
+      role="tabpanel"
+      aria-labelledby="tab-categorias"
+      hidden={activeTab !== "categorias"}
+    >
+      <div class="form-card">
+        <h2>Nueva categoría</h2>
+        <form method="post" action="/api/categories">
+          <input type="hidden" name="action" value="create" />
+          <div class="form-grid">
+            <div class="field">
+              <label for="c-nombre">Nombre</label>
+              <input
+                type="text"
+                id="c-nombre"
+                name="nombre"
+                placeholder="Ej: Remeras, Polleras..."
+                maxlength="60"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="c-emoji">Emoji (opcional)</label>
+              <input
+                type="text"
+                id="c-emoji"
+                name="emoji"
+                placeholder="Ej: 👗"
+                maxlength="16"
+              />
+            </div>
+            <div class="field field--full">
+              <label for="c-desc">Descripción (opcional)</label>
+              <input
+                type="text"
+                id="c-desc"
+                name="descripcion"
+                placeholder="Ej: Piezas livianas para todos los días"
+                maxlength="300"
+              />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn-submit" type="submit">Crear categoría</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="list-header">
+        <h2>Categorías</h2>
+        <span class="count-badge">{categorias.length}</span>
+      </div>
+
+      {
+        categorias.length === 0 ? (
+          <div class="empty-state">
+            <p>🏷️</p>
+            <span>Todavía no hay categorías.</span>
+          </div>
+        ) : (
+          <div class="category-list">
+            {categorias.map((categoria) => (
+              <div class="category-item">
+                <div class="cat-icon" aria-hidden="true">
+                  {categoria.emoji || "🏷️"}
+                </div>
+                <div class="cat-info">
+                  <strong>{categoria.nombre}</strong>
+                  {categoria.descripcion && <span>{categoria.descripcion}</span>}
+                </div>
+                <form
+                  method="post"
+                  action="/api/categories"
+                  class="inline-form"
+                  data-confirm="¿Eliminar esta categoría? Los productos quedarán sin categoría."
+                >
+                  <input type="hidden" name="action" value="delete" />
+                  <input type="hidden" name="id" value={categoria.id} />
+                  <button
+                    type="submit"
+                    class="btn-delete"
+                    aria-label={`Eliminar categoría ${categoria.nombre}`}
+                  >
+                    🗑
+                  </button>
+                </form>
+              </div>
+            ))}
+          </div>
+        )
+      }
+    </section>
+
+    <!-- RESEÑAS -->
+    <section
+      class="tab-panel"
+      id="panel-resenas"
+      data-panel="resenas"
+      role="tabpanel"
+      aria-labelledby="tab-resenas"
+      hidden={activeTab !== "resenas"}
+    >
+      <div class="list-header">
+        <h2>Reseñas</h2>
+        <span class="count-badge">{resenas.length}</span>
+      </div>
+
+      {
+        resenas.length === 0 ? (
+          <div class="empty-state">
+            <p>⭐</p>
+            <span>Todavía no hay reseñas.</span>
+          </div>
+        ) : (
+          <div class="review-list">
+            {resenas.map((resena) => {
+              const estrellas = Math.max(
+                1,
+                Math.min(5, Number(resena.estrellas) || 5),
+              );
+              return (
+                <div class="review-item">
+                  <div class="review-body">
+                    <strong>{resena.nombre || "Anónima"}</strong>
+                    <div class="review-stars" aria-label={`${estrellas} de 5 estrellas`}>
+                      {"⭐".repeat(estrellas)}
+                    </div>
+                    <p>{resena.mensaje || ""}</p>
+                    <div class="review-meta">{fecha(resena.created_at)}</div>
+                  </div>
+
+                  <span class={resena.aprobada ? "review-approved" : "review-pending"}>
+                    {resena.aprobada ? "Aprobada" : "Pendiente"}
+                  </span>
+
+                  <div class="review-actions">
+                    {!resena.aprobada && (
+                      <form method="post" action="/api/reviews" class="inline-form">
+                        <input type="hidden" name="action" value="approve" />
+                        <input type="hidden" name="id" value={resena.id} />
+                        <button type="submit" class="btn-sm ok">✓ Aprobar</button>
+                      </form>
+                    )}
+                    <form
+                      method="post"
+                      action="/api/reviews"
+                      class="inline-form"
+                      data-confirm="¿Eliminar esta reseña?"
+                    >
+                      <input type="hidden" name="action" value="delete" />
+                      <input type="hidden" name="id" value={resena.id} />
+                      <button type="submit" class="btn-sm" aria-label="Eliminar reseña">
+                        🗑
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      }
+    </section>
+
+    <!-- IDEAS -->
+    <section
+      class="tab-panel"
+      id="panel-ideas"
+      data-panel="ideas"
+      role="tabpanel"
+      aria-labelledby="tab-ideas"
+      hidden={activeTab !== "ideas"}
+    >
+      <div class="list-header">
+        <h2>Ideas de clientes</h2>
+        <span class="count-badge">
+          {ideas.length} · {pendientes} pendientes
+        </span>
+      </div>
+
+      {
+        ideas.length === 0 ? (
+          <div class="empty-state">
+            <p>💡</p>
+            <span>Todavía no hay ideas enviadas.</span>
+          </div>
+        ) : (
+          <div class="idea-list">
+            {ideas.map((idea) => {
+              const foto = safeHttpUrl(idea.foto_url);
+              const votos = Number(idea.votes) || 0;
+              return (
+                <article class="idea-item">
+                  {foto ? (
+                    <img
+                      class="idea-admin-photo"
+                      src={foto}
+                      alt={`Foto de la idea de ${idea.nombre || "una clienta"}`}
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div class="idea-admin-photo idea-admin-photo--empty" aria-hidden="true">
+                      🧵
+                    </div>
+                  )}
+
+                  <div class="idea-admin-body">
+                    <strong>{idea.nombre || "Anónima"}</strong>
+                    <p class="idea-admin-text">{idea.texto || ""}</p>
+                    <div class="idea-admin-meta">
+                      <span class={idea.aprobada ? "review-approved" : "review-pending"}>
+                        {idea.aprobada ? "Aprobada" : "Pendiente"}
+                      </span>
+                      <span>{votos} votos</span>
+                      {fecha(idea.created_at) && <span>{fecha(idea.created_at)}</span>}
+                      {idea.aprobada && fecha(idea.aprobada_at) && (
+                        <span>Aprobada el {fecha(idea.aprobada_at)}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div class="idea-admin-actions">
+                    {idea.aprobada ? (
+                      <form method="post" action="/api/ideas" class="inline-form">
+                        <input type="hidden" name="action" value="unapprove" />
+                        <input type="hidden" name="id" value={idea.id} />
+                        <button type="submit" class="btn-sm">↩ A pendientes</button>
+                      </form>
+                    ) : (
+                      <form method="post" action="/api/ideas" class="inline-form">
+                        <input type="hidden" name="action" value="approve" />
+                        <input type="hidden" name="id" value={idea.id} />
+                        <button type="submit" class="btn-sm ok">✓ Aprobar</button>
+                      </form>
+                    )}
+                    <form
+                      method="post"
+                      action="/api/ideas"
+                      class="inline-form"
+                      data-confirm="¿Eliminar esta idea? También se borrará su foto."
+                    >
+                      <input type="hidden" name="action" value="delete" />
+                      <input type="hidden" name="id" value={idea.id} />
+                      <button type="submit" class="btn-sm" aria-label="Eliminar idea">
+                        🗑
+                      </button>
+                    </form>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      }
+    </section>
+  </div>
+
+  <script>
+    // ---- Tabs -------------------------------------------------------------
+    const tabs = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("[data-tab]"),
+    );
+    const panels = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-panel]"),
+    );
+
+    function activateTab(tab: string, updateUrl = true): void {
+      for (const button of tabs) {
+        const active = button.dataset.tab === tab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", active ? "true" : "false");
+        button.tabIndex = active ? 0 : -1;
+      }
+
+      for (const panel of panels) {
+        panel.hidden = panel.dataset.panel !== tab;
+      }
+
+      if (updateUrl) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", tab);
+        window.history.replaceState(null, "", url);
+      }
+    }
+
+    for (const button of tabs) {
+      button.addEventListener("click", () => {
+        const tab = button.dataset.tab;
+        if (tab) activateTab(tab);
+      });
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const index = tabs.indexOf(button);
+        const next =
+          event.key === "ArrowRight"
+            ? (index + 1) % tabs.length
+            : (index - 1 + tabs.length) % tabs.length;
+        tabs[next]?.focus();
+        const tab = tabs[next]?.dataset.tab;
+        if (tab) activateTab(tab);
+      });
+    }
+
+    // ---- Confirmaciones ---------------------------------------------------
+    document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) => {
+      form.addEventListener("submit", (event) => {
+        const message = form.dataset.confirm || "¿Continuar?";
+        if (!window.confirm(message)) event.preventDefault();
+      });
+    });
+
+    // ---- Subida de imágenes del producto ---------------------------------
+    interface UploadedImage {
+      url: string;
+      path: string;
+    }
+
+    const form = document.getElementById("product-form") as HTMLFormElement | null;
+    const fileInput = document.getElementById("p-fotos") as HTMLInputElement | null;
+    const zone = document.getElementById("product-upload-zone");
+    const previews = document.getElementById("product-previews");
+    const hiddenUrls = document.getElementById("product-image-urls") as HTMLInputElement | null;
+    const uploadStatus = document.getElementById("upload-status");
+    const submitButton = document.getElementById("product-submit") as HTMLButtonElement | null;
+    const productMessage = document.getElementById("product-msg");
+
+    const uploaded: UploadedImage[] = [];
+    let uploading = false;
+
+    const MAX_BYTES = 4 * 1024 * 1024;
+    const ALLOWED_TYPES = new Set([
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/avif",
+    ]);
+
+    function setUploadStatus(text: string, kind: "" | "ok" | "err" = ""): void {
+      if (!uploadStatus) return;
+      uploadStatus.textContent = text;
+      uploadStatus.className = `upload-status${kind ? ` ${kind}` : ""}`;
+    }
+
+    function setProductMessage(text: string, kind: "" | "ok" | "err" = ""): void {
+      if (!productMessage) return;
+      productMessage.textContent = text;
+      productMessage.className = `form-msg${kind ? ` ${kind}` : ""}`;
+    }
+
+    function syncHidden(): void {
+      if (hiddenUrls) {
+        hiddenUrls.value = uploaded.map((image) => image.url).join(",");
+      }
+    }
+
+    function renderPreviews(): void {
+      if (!previews) return;
+      previews.replaceChildren();
+
+      uploaded.forEach((image, index) => {
+        const wrapper = document.createElement("div");
+        wrapper.className = "upload-preview";
+
+        const img = document.createElement("img");
+        img.src = image.url;
+        img.alt = `Foto ${index + 1} del producto`;
+        img.loading = "lazy";
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "✕";
+        remove.setAttribute("aria-label", `Quitar la foto ${index + 1}`);
+        remove.addEventListener("click", () => removeImage(image));
+
+        wrapper.append(img, remove);
+        previews.append(wrapper);
+      });
+    }
+
+    function removeImage(image: UploadedImage): void {
+      const index = uploaded.indexOf(image);
+      if (index >= 0) uploaded.splice(index, 1);
+      renderPreviews();
+      syncHidden();
+
+      fetch("/api/upload", {
+        method: "DELETE",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ path: image.path }),
+      }).catch(() => {
+        // Si falla, la imagen queda en Storage pero ya no se usa.
+      });
+    }
+
+    async function uploadFile(file: File): Promise<UploadedImage> {
+      const data = new FormData();
+      data.append("file", file);
+
+      const response = await fetch("/api/upload", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: data,
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        url?: string;
+        path?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.url || !payload.path) {
+        throw new Error(payload.error || "upload");
+      }
+
+      return { url: payload.url, path: payload.path };
+    }
+
+    async function handleFiles(files: File[]): Promise<void> {
+      if (!files.length) return;
+
+      uploading = true;
+      if (submitButton) submitButton.disabled = true;
+
+      let completed = 0;
+      let failed = 0;
+
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        if (!file) continue;
+
+        if (!ALLOWED_TYPES.has(file.type)) {
+          failed += 1;
+          setUploadStatus(`"${file.name}" no es JPG, PNG, WebP o AVIF.`, "err");
+          continue;
+        }
+        if (file.size > MAX_BYTES) {
+          failed += 1;
+          setUploadStatus(`"${file.name}" supera los 4 MB.`, "err");
+          continue;
+        }
+
+        setUploadStatus(`Subiendo ${index + 1} de ${files.length}...`);
+        try {
+          const image = await uploadFile(file);
+          uploaded.push(image);
+          renderPreviews();
+          syncHidden();
+          completed += 1;
+        } catch {
+          failed += 1;
+          setUploadStatus(`No pudimos subir "${file.name}".`, "err");
+        }
+      }
+
+      uploading = false;
+      if (submitButton) submitButton.disabled = false;
+
+      if (failed === 0 && completed > 0) {
+        setUploadStatus(
+          `${completed} ${completed === 1 ? "imagen subida" : "imágenes subidas"}.`,
+          "ok",
+        );
+      } else if (completed > 0) {
+        setUploadStatus(`${completed} subidas, ${failed} con error.`, "err");
+      }
+    }
+
+    fileInput?.addEventListener("change", () => {
+      const files = Array.from(fileInput.files ?? []);
+      fileInput.value = "";
+      void handleFiles(files);
+    });
+
+    if (zone) {
+      zone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        zone.classList.add("drag");
+      });
+      zone.addEventListener("dragleave", () => zone.classList.remove("drag"));
+      zone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        zone.classList.remove("drag");
+        void handleFiles(Array.from(event.dataTransfer?.files ?? []));
+      });
+    }
+
+    form?.addEventListener("submit", (event) => {
+      if (uploading) {
+        event.preventDefault();
+        setProductMessage("Esperá a que terminen de subirse las fotos.", "err");
+        return;
+      }
+      if (uploaded.length === 0) {
+        event.preventDefault();
+        setUploadStatus("Agregá al menos una foto del producto.", "err");
+        return;
+      }
+
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Publicando...";
+      }
+      setProductMessage("");
+    });
+  </script>
+</AdminLayout>

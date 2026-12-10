@@ -1,0 +1,64 @@
+---
+import AdminLayout from "../layouts/AdminLayout.astro";
+import { getAdminSession } from "../lib/auth";
+
+const auth = await getAdminSession(Astro);
+if (auth.ok) {
+  return Astro.redirect("/", 303);
+}
+
+const code = Astro.url.searchParams.get("error");
+const messages: Record<string, string> = {
+  credenciales: "Email o contraseña incorrectos.",
+  no_autorizado: "Esa cuenta no tiene permisos de administración.",
+  rate: "Demasiados intentos. Esperá unos minutos antes de volver a probar.",
+  datos: "Completá tu email y tu contraseña.",
+  config: "Faltan las variables de entorno de Supabase. Revisá la configuración del proyecto.",
+  sesion: "Tu sesión expiró. Iniciá sesión de nuevo.",
+};
+const errorMessage = code ? messages[code] ?? messages.credenciales : null;
+---
+
+<AdminLayout title="Ingresar · Velina Admin" showHeader={false}>
+  <main class="login-screen">
+    <div class="login-card">
+      <h1>Velina ✦</h1>
+      <p class="login-subtitle">Panel de administración</p>
+
+      {errorMessage && <p class="login-error" role="alert">{errorMessage}</p>}
+
+      <form method="post" action="/api/login">
+        <div class="field">
+          <label for="email">Email</label>
+          <input
+            type="email"
+            id="email"
+            name="email"
+            placeholder="arita@ejemplo.com"
+            autocomplete="username"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="password">Contraseña</label>
+          <input
+            type="password"
+            id="password"
+            name="password"
+            placeholder="Tu contraseña"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <button class="btn-primary" type="submit">Entrar</button>
+      </form>
+
+      <p class="login-hint">
+        El acceso usa Supabase Auth. Solo las cuentas autorizadas pueden entrar
+        a este panel.
+      </p>
+    </div>
+  </main>
+</AdminLayout>
