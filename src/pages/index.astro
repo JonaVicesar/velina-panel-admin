@@ -224,9 +224,12 @@ function fecha(value: string | null | undefined): string {
                 value="true"
                 checked
               />
-              Mostrar en el catálogo
+              Disponible
             </label>
             <input type="hidden" name="disponible" value="false" />
+            <p class="form-note">
+              Si no está disponible, sigue visible en el catálogo como agotado.
+            </p>
           </div>
 
           <div class="form-actions">
@@ -296,11 +299,31 @@ function fecha(value: string | null | undefined): string {
                       ]}
                       aria-label={
                         producto.disponible
-                          ? `Ocultar ${producto.nombre} del catálogo`
-                          : `Mostrar ${producto.nombre} en el catálogo`
+                          ? `Marcar ${producto.nombre} como no disponible`
+                          : `Marcar ${producto.nombre} como disponible`
                       }
                     >
                       {producto.disponible ? "✓ Disponible" : "✗ No disponible"}
+                    </button>
+                  </form>
+
+                  <form method="post" action="/api/products" class="inline-form">
+                    <input type="hidden" name="action" value="toggle-oculto" />
+                    <input type="hidden" name="id" value={producto.id} />
+                    <button
+                      type="submit"
+                      class:list={[
+                        "disponible-toggle",
+                        "oculto-toggle",
+                        producto.oculto ? "off" : "on",
+                      ]}
+                      aria-label={
+                        producto.oculto
+                          ? `Mostrar ${producto.nombre} en el catálogo`
+                          : `Ocultar ${producto.nombre} del catálogo`
+                      }
+                    >
+                      {producto.oculto ? "Oculto" : "Visible"}
                     </button>
                   </form>
 

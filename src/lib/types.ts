@@ -17,6 +17,7 @@ export interface Producto {
   precio?: number | string | null;
   foto_url?: string | string[] | null;
   disponible?: boolean | null;
+  oculto?: boolean | null;
   categoria_id?: string | null;
   created_at?: string | null;
   categorias?: CategoriaRef | CategoriaRef[] | null;

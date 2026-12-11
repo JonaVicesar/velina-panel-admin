@@ -95,6 +95,7 @@ export const POST: APIRoute = async (context) => {
       precio: parsedPrice.value,
       foto_url: urls.join(","),
       disponible,
+      oculto: false,
       categoria_id: categoriaId,
     });
 
@@ -137,6 +138,47 @@ export const POST: APIRoute = async (context) => {
     const { error } = await supabase
       .from("productos")
       .update({ disponible: !data.disponible })
+      .eq("id", id);
+
+    if (error) {
+      console.error("[velina-admin] Error actualizando producto:", error.message);
+      return redirectWithHeaders(
+        context,
+        dashboardUrl("productos", { error: "servidor" }),
+        303,
+        headers,
+      );
+    }
+
+    return redirectWithHeaders(
+      context,
+      dashboardUrl("productos", { ok: "producto_actualizado" }),
+      303,
+      headers,
+    );
+  }
+
+  if (action === "toggle-oculto") {
+    const id = formString(form, "id", 64);
+    if (!isValidId(id)) return fail(context, "datos");
+
+    const { data, error: readError } = await supabase
+      .from("productos")
+      .select("oculto")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (readError || !data) {
+      console.error(
+        "[velina-admin] Error leyendo producto:",
+        readError?.message ?? "no encontrado",
+      );
+      return fail(context, "servidor");
+    }
+
+    const { error } = await supabase
+      .from("productos")
+      .update({ oculto: !data.oculto })
       .eq("id", id);
 
     if (error) {
